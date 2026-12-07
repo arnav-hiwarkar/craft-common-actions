@@ -1221,6 +1221,66 @@ owner's permissions. Tags default to the branch name, the semver tag and `latest
 branch, and the `tags` input replaces those metadata-action rules. `timeout-minutes` (default 60)
 bounds each platform build; the manifest merge has its own 15-minute limit.
 
+### 12. `drop-caches.yml`
+
+Deletes the calling branch's Actions cache entries whose key matches `key-pattern` (a jq `test`
+regular expression). The shared workflows save their cache on the default branch whatever the
+caller wants, and a repository has 10 GB of cache before GitHub evicts the least recently used
+entry, often one a pull request gate restores every hour. An entry that one nightly or release run
+restores (the FreeBSD Cargo cache, the Windows ARM64 package build) is not worth that; the caller
+runs this job right after the saving job, so the entry lives for a minute or two. The cache list can
+lag a just-saved entry, so it looks four times, 15 seconds apart, and a delete that fails only warns.
+The job needs `actions: write` and reads no repository contents.
+
+#### Caller Example:
+```yaml
+jobs:
+  windows-arm64:
+    uses: storytold/craft-common-actions/.github/workflows/windows-arm64.yml@main
+  drop-package-cache:
+    needs: windows-arm64
+    if: ${{ always() && github.event_name != 'pull_request' }}
+    uses: storytold/craft-common-actions/.github/workflows/drop-caches.yml@main
+    permissions:
+      actions: write
+    with:
+      key-pattern: '-rust-windows-arm64-package-'
+```
+
+### 13. `failure-issue.yml`
+
+Keeps one issue per failing main-line workflow, so a red run does not sit unnoticed. When a watched
+workflow's push or scheduled run fails (`failure`, `startup_failure` or `timed_out`), it opens
+`<workflow> is failing on <branch>` with the `label` (default `ci-failure`, created if missing),
+listing the run, commit and failed jobs; later failures comment on the open issue, and the next
+successful run on that branch comments and closes it. Scheduled runs get their own
+`<workflow> (scheduled) is failing on <branch>` issue. A success in which only `main CI turn`
+succeeded (a superseded run, see `gate.yml`) closes nothing. Pull request and fork runs and
+cancelled runs are skipped.
+
+The caller owns the `workflow_run` trigger and its list of workflows; the called job reads
+`github.event.workflow_run` (a called workflow sees its caller's event), so it takes no run metadata.
+It checks out no code and needs `actions: read` and `issues: write`.
+
+#### Caller Example:
+```yaml
+name: Failure issues
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  track:
+    uses: storytold/craft-common-actions/.github/workflows/failure-issue.yml@main
+    permissions:
+      actions: read
+      issues: write
+```
+
 ## Composite Actions
 
 Individual actions are also available for composing custom pipelines:
