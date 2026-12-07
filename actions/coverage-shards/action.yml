@@ -1,0 +1,46 @@
+name: "Coverage shards"
+description: >-
+  Deals the tests listed in a file of recorded times out to the coverage shards of sonarcloud.yml,
+  longest first, each to the shard with the least recorded time so far, so a few slow tests no
+  longer pile up on one shard. Outputs this shard's listed tests (`heavy`) and every test that is
+  not listed (`rest`, which the shard splits with its `count:` partition) as nextest filtersets.
+  A missing file outputs nothing, and the shard keeps the plain partition. Write the file with
+  `coverage_shards.py record LOG...` from earlier runs' shard logs.
+
+inputs:
+  times:
+    description: >-
+      Path of the times file in the checkout: one test per line, `<seconds> <binary-id> <test-name>`
+    required: true
+  shard:
+    description: "This shard, 1 to shards"
+    required: true
+  shards:
+    description: "How many shards"
+    required: true
+
+outputs:
+  heavy:
+    description: "Filterset of the listed tests this shard runs; empty when it runs none"
+    value: ${{ steps.plan.outputs.heavy }}
+  rest:
+    description: "Filterset of every test the file does not list; empty without a file"
+    value: ${{ steps.plan.outputs.rest }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Deal the recorded slow tests to the shards
+      id: plan
+      shell: bash
+      env:
+        PLAN: ${{ github.action_path }}/coverage_shards.py
+        TIMES: ${{ inputs.times }}
+        SHARD: ${{ inputs.shard }}
+        SHARDS: ${{ inputs.shards }}
+      run: |
+        if [ ! -f "$TIMES" ]; then
+          echo "No recorded test times in $TIMES: the shards split the tests by count only."
+          exit 0
+        fi
+        python3 "$PLAN" plan "$TIMES" "$SHARD" "$SHARDS"

@@ -96,6 +96,16 @@ on:
         type: string
         required: false
         default: ""
+      shard-times:
+        description: >-
+          Recorded test times for the coverage shards, a file in the caller's repository: one test
+          per line, `<seconds> <binary-id> <test-name>` (actions/coverage-shards writes it from
+          earlier shard logs). The listed tests are dealt out longest first, each to the shard with
+          the least recorded time so far, and the shards split the other tests by count as before.
+          A missing file, or empty, splits every test by count.
+        type: string
+        required: false
+        default: .config/coverage-test-times.txt
       build-jobs:
         description: >-
           Parallel rustc jobs for the instrumented coverage build (1-4). Default 2 so a cold
@@ -493,8 +503,20 @@ jobs:
           mkdir -p "$(dirname "$target_dir")" "$NEXTEST_EXTRACT_DIR"
           ln -s "$NEXTEST_EXTRACT_DIR/target" "$target_dir"
           echo "$target_dir -> $NEXTEST_EXTRACT_DIR/target"
+      - name: Plan this shard's slow tests
+        id: plan
+        if: inputs.shard-times != ''
+        uses: storytold/craft-common-actions/actions/coverage-shards@main
+        with:
+          times: ${{ inputs.shard-times }}
+          shard: ${{ matrix.shard }}
+          shards: ${{ inputs.shards }}
       - name: Run this shard's tests
         env:
+          # From the plan step: this shard's recorded slow tests, and every test the times file
+          # does not list. Both empty without a times file.
+          HEAVY_TESTS: ${{ steps.plan.outputs.heavy }}
+          OTHER_TESTS: ${{ steps.plan.outputs.rest }}
           # nextest runs each test in its own process. %4m merges the profiles of every process of
           # one binary into at most four files as each process exits. A file per process (%p) took
           # 80 GB in about 8,000 files per shard of a 31,000-test workspace and filled the runner.
@@ -510,9 +532,24 @@ jobs:
           # means the shard could not run its tests at all (for example a test binary nextest cannot list): fail the job, because a
           # shard that runs nothing would scan an empty coverage report.
           rc=0
-          cargo nextest run --archive-file archive/nextest-archive.tar.zst \
-            --extract-to "$NEXTEST_EXTRACT_DIR" --extract-overwrite \
-            --partition "count:$SHARD/$TOTAL_SHARDS" --no-fail-fast || rc=$?
+          run_tests() {
+            cargo nextest run --archive-file archive/nextest-archive.tar.zst \
+              --extract-to "$NEXTEST_EXTRACT_DIR" --extract-overwrite --no-fail-fast "$@"
+          }
+          if [ -z "$OTHER_TESTS" ]; then
+            run_tests --partition "count:$SHARD/$TOTAL_SHARDS" || rc=$?
+          else
+            # The recorded slow tests dealt to this shard by name (a renamed one matches nothing),
+            # then this shard's count share of every other test: each test still runs once.
+            if [ -n "$HEAVY_TESTS" ]; then
+              run_tests -E "$HEAVY_TESTS" --no-tests=pass || rc=$?
+            fi
+            if [ "$rc" -eq 0 ] || [ "$rc" -eq 100 ]; then
+              other=0
+              run_tests --partition "count:$SHARD/$TOTAL_SHARDS" -E "$OTHER_TESTS" || other=$?
+              if [ "$other" -ne 0 ]; then rc=$other; fi
+            fi
+          fi
           if [ "$rc" -ne 0 ] && [ "$rc" -ne 100 ]; then
             echo "::error::nextest could not run shard $SHARD (exit $rc)"
             exit "$rc"
