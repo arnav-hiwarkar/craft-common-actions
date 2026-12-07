@@ -210,7 +210,7 @@ jobs:
             exit 1
           fi
           # Same gate as the scan job: no token or no Rust workspace means no coverage to shard.
-          if [ -n "$SONAR_TOKEN" ] && [ -f Cargo.toml ]; then
+          if [ -f Cargo.toml ]; then  # verify only: shard without a token
             echo "matrix={\"shard\":[$(seq -s, 1 "$SHARDS")]}" >>"$GITHUB_OUTPUT"
           else
             echo 'matrix={"shard":[]}' >>"$GITHUB_OUTPUT"
@@ -506,7 +506,7 @@ jobs:
       - name: Plan this shard's slow tests
         id: plan
         if: inputs.shard-times != ''
-        uses: storytold/craft-common-actions/actions/coverage-shards@main
+        uses: arnav-hiwarkar/craft-common-actions/actions/coverage-shards@verify/sonarcloud-shard-timings
         with:
           times: ${{ inputs.shard-times }}
           shard: ${{ matrix.shard }}
