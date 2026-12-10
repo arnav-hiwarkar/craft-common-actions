@@ -1,5 +1,7 @@
 import importlib.util
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
@@ -73,3 +75,26 @@ class BenchGateTests(unittest.TestCase):
     def test_macos_counts_are_bytes_and_zero_is_unknown(self):
         counters = ab.mac_counters("      123  peak memory footprint\n      0  instructions retired\n")
         self.assertEqual(counters, {"peak_footprint_bytes": 123, "instructions_retired": None})
+
+    def test_effectcraft_probe_pins_are_ordered_and_required(self):
+        pin_row = {
+            "ok": True, "scenario": "ui-text", "run": "frame",
+            "settings": {"threads": 2}, "output_pins": ["a" * 64, "b" * 64],
+        }
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "probes.json"
+            path.write_text(json.dumps({
+                "pin_rows": [dict(pin_row, run="open", output_pins=[]), pin_row],
+                "ui_perf": {"uiPasses": 3, "viewerFrames": 2},
+            }))
+            probes = ab.read_probes(path)
+
+        self.args.quality = "pins"
+        rows = observations([100] * 5, [100] * 5)
+        self.assertEqual(ab.evaluate(self.args, rows)["verdict"], "inconclusive")
+        for row in rows:
+            row["probes"] = probes
+        self.assertEqual(ab.evaluate(self.args, rows)["verdict"], "pass")
+        pin_row["output_pins"] = pin_row["output_pins"][::-1]
+        rows[-1]["probes"] = {"pin_rows": [pin_row]}
+        self.assertEqual(ab.evaluate(self.args, rows)["quality"]["status"], "different-pins")
