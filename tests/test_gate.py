@@ -36,8 +36,10 @@ OWN_ACTION_REV = 'main'
 UNREACHED_RS_REV = 'main'
 SETUP_ACTION = 'storytold/craft-common-actions/actions/gate-setup@' + OWN_ACTION_REV
 CACHE = 'storytold/craft-common-actions/actions/rust-cache@main'
-# Pushes to the default branch and opted-in manual runs: the runs that write caches.
+# Cache writers: the default branch, an opted-in branch push, or an opted-in dispatch.
 WRITES = ("github.event_name != 'pull_request' && (github.ref_name == github.event.repository.default_branch"
+          " || (github.event_name == 'push' && github.ref_type == 'branch' && inputs.cache-save-ref != ''"
+          " && github.ref_name == inputs.cache-save-ref)"
           " || (inputs.cache-save-on-dispatch && github.event_name == 'workflow_dispatch'))")
 
 
@@ -218,7 +220,7 @@ class Expression:
                 '<=': left <= right, '>=': left >= right}[op]
 
 
-def caller(event='push', ref='main', action='', **inputs):
+def caller(event='push', ref='main', action='', ref_type='branch', **inputs):
     """The contexts a call of the gate sees: the workflow's defaults, then the caller's inputs."""
     values = {}
     for name, spec in INPUTS.items():
@@ -229,7 +231,7 @@ def caller(event='push', ref='main', action='', **inputs):
             default = default == 'true'
         values[name] = default
     values.update({name.replace('_', '-'): value for name, value in inputs.items()})
-    return {'inputs': values, 'github': {'event_name': event, 'ref_name': ref,
+    return {'inputs': values, 'github': {'event_name': event, 'ref_name': ref, 'ref_type': ref_type,
                                          'event': {'action': action, 'repository': {'default_branch': 'main'}}}}
 
 
@@ -425,6 +427,7 @@ class GateWorkflowTests(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertEqual(tokens(cache_condition(job)), tokens(approved_condition(job)))
                 self.assertEqual(tokens(condition_of(setup(job), 'writes')), tokens(APPROVED_CONDITION))
+        self.assertEqual(INPUTS['cache-save-ref']['default'], '')
         self.assertEqual(WORKFLOW['on']['workflow_call']['inputs']['cache-save-on-dispatch']['default'], 'false')
         self.assertEqual(step('Save caller cache')['if'].split('&&')[-1].strip(), "inputs.writes == 'true'")
         self.assertEqual(step('Use sccache')['env']['WRITES'], '${{ inputs.writes }}')
@@ -3375,13 +3378,8 @@ class ResultTests(unittest.TestCase):
 # tests stay independent: the approved expression, one bounded reader for its shape, and the truth
 # table that says when a run may write.
 
-# The approved cache-write condition, operator by operator: a run saves only on the default branch,
-# or on a manual dispatch whose caller opted in, and never on a pull request.
-APPROVED_CONDITION = (
-    "github.event_name != 'pull_request' && ("
-    "github.ref_name == github.event.repository.default_branch || "
-    "(inputs.cache-save-on-dispatch && github.event_name == 'workflow_dispatch'))"
-)
+# The approved cache-write condition, operator by operator. Pull requests only restore caches.
+APPROVED_CONDITION = WRITES
 
 # event_name, ref_name, the repository's default branch, cache-save-on-dispatch -> saves the cache
 SAVE_CONDITIONS = [
@@ -3527,12 +3525,14 @@ LEGS = [{'matrix.part': part, 'matrix.shard': shard, 'inputs.warm-command': warm
         for part in ('test', 'shard', 'warm') for shard in (0, 1, 2) for warm in ('', 'cargo test --no-run')]
 
 
-def evaluates(expression, event, ref, default_branch, optin, leg=SAVING_LEG):
+def evaluates(expression, event, ref, default_branch, optin, leg=SAVING_LEG, *, cache_ref='', ref_type='branch'):
     """What the workflow engine would hand the action as the save-if input, as the action sees it."""
     return str(BoundedExpression(expression).evaluate({
         'github.event_name': event,
         'github.ref_name': ref,
         'github.event.repository.default_branch': default_branch,
+        'github.ref_type': ref_type,
+        'inputs.cache-save-ref': cache_ref,
         'inputs.cache-save-on-dispatch': optin,
         **leg,
     })).lower()
@@ -3546,6 +3546,19 @@ class SaveConditionTests(unittest.TestCase):
                 with self.subTest(job=job, event=event, ref=ref, default_branch=default_branch, optin=optin):
                     self.assertEqual(evaluates(cache_condition(job), event, ref, default_branch, optin),
                                      'true' if saves else 'false')
+
+    def test_the_opted_in_ref_saves_only_on_a_matching_branch_push(self):
+        cases = [('push', 'xc/base', 'branch', 'true'),
+                 ('push', 'xc/base', 'tag', 'false'),
+                 ('push', 'xc/feature', 'branch', 'false'),
+                 ('push', 'main', 'branch', 'true'),
+                 ('workflow_dispatch', 'xc/base', 'branch', 'false'),
+                 ('pull_request', 'xc/base', 'branch', 'false')]
+        for job in SAVING_JOBS:
+            for event, ref, ref_type, expected in cases:
+                with self.subTest(job=job, event=event, ref=ref, ref_type=ref_type):
+                    self.assertEqual(evaluates(cache_condition(job), event, ref, 'main', False,
+                                               cache_ref='xc/base', ref_type=ref_type), expected)
 
     def test_a_pull_request_run_never_saves(self):
         # The default-branch clause is what a rewrite can accidentally reorder, so a pull request
