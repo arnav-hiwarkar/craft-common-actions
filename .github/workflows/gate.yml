@@ -81,6 +81,16 @@ on:
         type: number
         required: false
         default: 0
+      shard-rules:
+        description: "Fork only (D37). On a pull request: rules that set how many shard legs run, in place of a caller job that checks the changed paths (one fewer queued job before the legs). Rules are separated by `;` or newlines. Each is `<N> <glob> <glob>...`, and the first rule with a glob that matches a changed path (merge commit against its first parent, renames count both names; Bash globs, `*` also matches `/`) sets N. A rule with no glob matches anything. N = 0 runs the unsharded `gate (<os>)` leg with `command`. N must be at most test-shards, which every other event runs. Not with archive-command, shard-members, select-tests, warm-split or markdown-only-skips-tests. Empty (default): test-shards on every event"
+        type: string
+        required: false
+        default: ""
+      report-result:
+        description: "Fork only (D37). false: with test-shards, skip the `result` job that reports `gate (<os>)` after the shard legs (one fewer queued job), for a caller that reads this call's own result instead. The call still fails when a leg fails. true (default): report it"
+        type: boolean
+        required: false
+        default: true
       shard-command:
         description: "With test-shards: each shard leg's command, which builds and runs its share of the tests (with archive-command, runs it from the archive at $NEXTEST_ARCHIVE_FILE). `GATE_SHARD` (1..N), `GATE_SHARDS` (N) and `NEXTEST_PARTITION` (`hash:<k>/<N>`) say which share, for example `cargo nextest run --workspace --locked --partition \"$NEXTEST_PARTITION\"`"
         type: string
@@ -364,6 +374,8 @@ jobs:
     outputs:
       os: ${{ steps.select.outputs.os }}
       shards: ${{ steps.shards.outputs.shards }}
+      # With shard-rules on a pull request: the shard count the rules chose (0 = unsharded); empty otherwise.
+      shard-count: ${{ steps.rules.outputs.count }}
       markdown-only: ${{ steps.markdown.outputs.markdown-only }}
       tests: ${{ steps.select.outputs.tests }}
       test-filter: ${{ steps.select.outputs.filter }}
@@ -387,7 +399,7 @@ jobs:
           PY
       # The merge commit and its first parent. Other events run every leg without a checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request' && ((inputs.select-os != '' && inputs.select-os != '[]') || inputs.select-tests || (inputs.test-shards != 0 && inputs.markdown-only-skips-tests && github.event.action != 'closed'))
+        if: github.event_name == 'pull_request' && ((inputs.select-os != '' && inputs.select-os != '[]') || inputs.select-tests || (inputs.test-shards != 0 && (inputs.markdown-only-skips-tests || inputs.shard-rules != '') && github.event.action != 'closed'))
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -409,6 +421,55 @@ jobs:
           shard-members: ${{ inputs.shard-members }}
           inert-workflows: ${{ inputs.select-inert-workflows }}
           inert-paths: ${{ inputs.select-inert-paths }}
+      # shard-rules: how many shard legs this pull request runs, from its changed paths.
+      - name: Shard rules
+        id: rules
+        if: github.event_name == 'pull_request' && github.event.action != 'closed' && inputs.shard-rules != '' && inputs.test-shards != 0
+        shell: bash
+        env:
+          RULES: ${{ inputs.shard-rules }}
+          MAX: ${{ inputs.test-shards }}
+          CONFLICT: ${{ inputs.archive-command != '' || inputs.shard-members != '' || inputs.select-tests || inputs.warm-split || inputs.markdown-only-skips-tests }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFLICT" = true ]; then
+            echo "::error::shard-rules does not work with archive-command, shard-members, select-tests, warm-split or markdown-only-skips-tests"
+            exit 1
+          fi
+          list=$(mktemp)
+          if ! git -C "$GITHUB_WORKSPACE" diff -z --name-only --no-renames HEAD^1 HEAD -- > "$list"; then
+            echo "::warning::shard-rules could not list the changed paths; test-shards ($MAX) shard(s) run."
+            echo "count=$MAX" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=()
+          while IFS= read -r -d '' file; do changed+=("$file"); done < "$list"
+          count=""
+          while IFS= read -r rule; do
+            read -r -a words <<< "$rule"
+            [ "${#words[@]}" -gt 0 ] || continue
+            n=${words[0]}
+            if [[ ! "$n" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$n" -gt "$MAX" ]; then
+              echo "::error::shard-rules: '$n' is not a whole number from 0 to test-shards ($MAX)"
+              exit 1
+            fi
+            if [ "${#words[@]}" -eq 1 ]; then
+              count=$n; echo "No earlier rule matched; $n shard(s)."; break
+            fi
+            for glob in "${words[@]:1}"; do
+              for file in "${changed[@]}"; do
+                # Unquoted on purpose: the pattern is a glob.
+                # shellcheck disable=SC2053
+                if [[ $file == $glob ]]; then
+                  count=$n; echo "Changed path ${file//$'\n'/ } matches $glob; $n shard(s)."; break 3
+                fi
+              done
+            done
+          done < <(printf '%s\n' "$RULES" | tr ';' '\n')
+          if [ -z "$count" ]; then
+            count=$MAX; echo "No rule matched; test-shards ($MAX) shard(s)."
+          fi
+          echo "count=$count" >> "$GITHUB_OUTPUT"
       # The gate job's `shard` dimension, and the warm leg it must not repeat: that keeps one leg
       # per runner, as shard 1. With shard-members, the shards the selection needs.
       - name: Shards
@@ -416,7 +477,8 @@ jobs:
         if: inputs.test-shards != 0 || inputs.archive-command != '' || inputs.shard-archives || inputs.shard-members != '' || inputs.warm-split
         shell: bash
         env:
-          SHARDS: ${{ inputs.test-shards }}
+          SHARDS: ${{ steps.rules.outputs.count || inputs.test-shards }}
+          RULED: ${{ steps.rules.outputs.count != '' }}
           SHARD: ${{ inputs.shard-command }}
           ARCHIVE: ${{ inputs.archive-command }}
           SHARD_ARCHIVES: ${{ inputs.shard-archives }}
@@ -438,6 +500,11 @@ jobs:
           if [ -n "$SHARD_MEMBERS" ] && [ "$SELECT_TESTS" != true ]; then
             echo "::error::shard-members needs select-tests: true"
             exit 1
+          fi
+          if [ "$SHARDS" = 0 ] && [ "${RULED:-false}" = true ]; then
+            echo "shard-rules chose the unsharded leg."
+            echo "shards=[0]" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if [ "$SHARDS" = 0 ]; then
             if [ -n "$SHARD_MEMBERS" ]; then
@@ -962,7 +1029,7 @@ jobs:
     if: ${{ !cancelled() && needs.main-ci-turn.result != 'cancelled' && needs.main-ci-turn.outputs.run != 'false' && (needs.select.result != 'failure' || inputs.test-shards == 0) && needs.select.outputs.markdown-only != 'true' && needs.build.result != 'failure' && needs.build.result != 'cancelled' && needs.select.outputs.shards != '[]' }}
     # The test part keeps the `gate (<os>)` check name callers already know. With test-shards the
     # shard legs take its place, and the `result` job reports `gate (<os>)`.
-    name: ${{ matrix.part == 'warm' && 'cache warm' || matrix.part == 'shard' && format('test {0}/{1}', matrix.shard, inputs.test-shards) || 'gate' }} (${{ matrix.os }})
+    name: ${{ matrix.part == 'warm' && 'cache warm' || matrix.part == 'shard' && format('test {0}/{1}', matrix.shard, needs.select.outputs.shard-count || inputs.test-shards) || 'gate' }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     strategy:
@@ -971,7 +1038,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.select.outputs.os || inputs.os) }}
         # The `warm-single` and `warm-superseding` jobs run these steps too, as the warm part.
-        part: ${{ fromJSON(format('["{0}"]', inputs.test-shards != 0 && 'shard' || 'test')) }}
+        part: ${{ fromJSON(format('["{0}"]', (needs.select.outputs.shard-count || inputs.test-shards) != 0 && 'shard' || 'test')) }}
         # With test-shards, 1..N for the shard part. Otherwise 0.
         shard: ${{ fromJSON(needs.select.outputs.shards || '[0]') }}
     env: &gate-env
@@ -1042,7 +1109,7 @@ jobs:
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ inputs.test-shards }}
+          SHARDS: ${{ needs.select.outputs.shard-count || inputs.test-shards }}
           SHARD_MEMBERS: ${{ inputs.shard-members }}
         run: |
           # With shard-members, this shard's line, so the shard command can run only those crates.
@@ -1606,7 +1673,8 @@ jobs:
     permissions:
       contents: read
     needs: [main-ci-turn, select, build, gate]
-    if: ${{ !cancelled() && needs.main-ci-turn.result != 'cancelled' && needs.main-ci-turn.outputs.run != 'false' && inputs.test-shards != 0 }}
+    # With shard-rules choosing 0, the unsharded leg itself reports `gate (<os>)`.
+    if: ${{ !cancelled() && needs.main-ci-turn.result != 'cancelled' && needs.main-ci-turn.outputs.run != 'false' && inputs.test-shards != 0 && inputs.report-result && (needs.select.outputs.shard-count || inputs.test-shards) != 0 }}
     name: gate (${{ matrix.os }})
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1639,7 +1707,7 @@ jobs:
         env:
           RESULT: ${{ runner.temp }}/gate-result
           OS: ${{ matrix.os }}
-          SHARDS: ${{ inputs.test-shards }}
+          SHARDS: ${{ needs.select.outputs.shard-count || inputs.test-shards }}
           RAN: ${{ needs.select.outputs.shards }}
           BUILD: ${{ inputs.archive-command != '' }}
           MARKDOWN_ONLY: ${{ needs.select.outputs.markdown-only }}
