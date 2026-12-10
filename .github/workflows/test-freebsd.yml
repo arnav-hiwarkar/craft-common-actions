@@ -1,5 +1,10 @@
 name: Shared FreeBSD workflow tests
 
+# Fork only: cancel a superseded PR run; push runs on main and xc/base are kept.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # The suite covers every workflow and action, not only FreeBSD, so a change to any of them runs it.
 on:
   pull_request:
