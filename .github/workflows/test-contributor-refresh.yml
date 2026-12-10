@@ -9,7 +9,7 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/test-contributor-refresh.yml
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - actions/refresh-contributors/**
       - tests/test_contributor_*.py

@@ -6,7 +6,7 @@ on:
       - tests/test_libtest_isolation.py
       - .github/workflows/libtest-isolation-fixtures.yml
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - scripts/libtest_isolation.py
       - tests/test_libtest_isolation.py
