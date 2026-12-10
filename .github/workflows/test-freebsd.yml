@@ -8,7 +8,7 @@ on:
       - actions/**
       - tests/**
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - .github/workflows/**
       - actions/**

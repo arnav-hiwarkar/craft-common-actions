@@ -8,7 +8,7 @@ on:
       - .github/workflows/house-rules.yml
       - .github/workflows/test-house-rules.yml
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - actions/house-rules/**
       - tests/test_house_rules.py

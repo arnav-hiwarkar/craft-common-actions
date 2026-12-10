@@ -7,7 +7,7 @@ on:
       - tests/fixtures/msi-lint/**
       - .github/workflows/test-msi-lint.yml
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - actions/msi-lint/**
       - tests/fixtures/msi-lint/**

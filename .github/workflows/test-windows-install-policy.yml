@@ -8,7 +8,7 @@ on:
       - .github/workflows/windows-install-policy.yml
       - .github/workflows/test-windows-install-policy.yml
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - actions/windows-install-policy/**
       - tests/fixtures/windows-install-policy/**
