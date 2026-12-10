@@ -83,3 +83,8 @@ same JSON object. Keep the raw pin row order and include the thread count in
 `settings.threads`. Select `quality: pins` to require the complete ordered
 pin sets to match across repetitions and builds. The UI snapshot is evidence
 for inspection, with its elapsed window, counts, and pass times.
+
+The REFSET media lock lists exact SHA-256 digests by toolchain fingerprint.
+A toolchain can have multiple observed encoded digests for a fixture when CI
+hosts differ. The job still checks the generated digest against the lock and
+requires two generations on its runner to match exactly.

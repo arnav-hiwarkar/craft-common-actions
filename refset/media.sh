@@ -9,7 +9,8 @@
 #   portable  Python standard library only, no compression: the same bytes on every host and Python version.
 #   pinned    encoded by ffmpeg (run as a separate process, never linked) or deflated by zlib. Their bytes are locked
 #             per toolchain fingerprint (ffmpeg version and library lines, x264 core, zlib runtime, CPU arch): the lock
-#             holds one `# pin` group per fingerprint, and a host with a fingerprint the lock lacks reports "unlocked".
+#             holds one `# pin` group per fingerprint. A pinned file can have multiple digests observed on distinct CI hosts with that fingerprint.
+#             A host with a fingerprint the lock lacks reports "unlocked".
 # Source frames for the pinned videos come from the same portable generator, so only the encoder is pinned.
 #
 # Writes OUTPUT_DIR/<fixtures> and OUTPUT_DIR/media.sha256 (same format as the lock, current fingerprint only), so two
@@ -292,7 +293,7 @@ def fingerprint(outdir):
 
 
 def parse_lock(text):
-    """{'portable': {name: sha}, 'pins': {fp: (desc, {name: sha})}}; refuses entries outside a group."""
+    """Portable and per-toolchain SHA-256 sets, grouped by filename."""
     portable, pins, group = {}, {}, None
     for n, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -309,7 +310,7 @@ def parse_lock(text):
             sha, sep, name = line.partition('  ')
             if group is None or not sep or len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha):
                 sys.exit(f'media.sh: {LOCK}:{n}: bad lock line')
-            group[name] = sha
+            group.setdefault(name, set()).add(sha)
     return portable, pins
 
 
@@ -318,10 +319,10 @@ def render_lock(portable, pins):
            '#   bash refset/media.sh OUTPUT_DIR',
            '# portable = Python stdlib only, same bytes everywhere. pin <fingerprint> = per-toolchain bytes.',
            '# portable']
-    out += [f'{sha}  {name}' for name, sha in portable.items()]
+    out += [f'{sha}  {name}' for name, hashes in portable.items() for sha in sorted(hashes)]
     for fp, (desc, files) in pins.items():
         out.append(f'# pin {fp} {desc}')
-        out += [f'{sha}  {name}' for name, sha in files.items()]
+        out += [f'{sha}  {name}' for name, hashes in files.items() for sha in sorted(hashes)]
     return '\n'.join(out) + '\n'
 
 
@@ -346,8 +347,8 @@ def main(argv):
             make(outdir)
             got[name] = (kind, sha256(outdir / name))
     lock_portable, lock_pins = parse_lock(LOCK.read_text()) if LOCK.exists() else ({}, {})
-    cur_portable = {n: s for n, (k, s) in got.items() if k == 'portable'}
-    cur_pinned = {n: s for n, (k, s) in got.items() if k == 'pinned'}
+    cur_portable = {name: {sha} for name, (kind, sha) in got.items() if kind == 'portable'}
+    cur_pinned = {name: {sha} for name, (kind, sha) in got.items() if kind == 'pinned'}
     pins = {}
     if cur_pinned:
         fp, desc = fingerprint(outdir)
@@ -355,21 +356,22 @@ def main(argv):
     (outdir / 'media.sha256').write_text(render_lock(cur_portable, pins))
 
     status = 0
-    for name, sha in cur_portable.items():
-        if lock_portable.get(name) != sha:
-            print(f'MISMATCH portable {name}: lock {lock_portable.get(name)} got {sha}', file=sys.stderr)
+    for name, hashes in cur_portable.items():
+        if lock_portable.get(name) != hashes:
+            print(f'MISMATCH portable {name}', file=sys.stderr)
             status = 1
     if cur_pinned:
         if '--update-lock' in flags:
             merged = dict(lock_pins)
-            merged[fp] = (desc, cur_pinned)
+            previous = lock_pins.get(fp, ('', {}))[1]
+            merged[fp] = (desc, {name: previous.get(name, set()) | hashes for name, hashes in cur_pinned.items()})
             LOCK.write_text(render_lock(lock_portable or cur_portable, merged))
             print(f'media.sh: wrote pin group {fp} to {LOCK}')
         elif fp in lock_pins:
             locked = lock_pins[fp][1]
-            for name, sha in cur_pinned.items():
-                if locked.get(name) != sha:
-                    print(f'MISMATCH pinned {name} [{fp}]: lock {locked.get(name)} got {sha}', file=sys.stderr)
+            for name, hashes in cur_pinned.items():
+                if not hashes <= locked.get(name, set()):
+                    print(f'MISMATCH pinned {name} [{fp}]: got {next(iter(hashes))}', file=sys.stderr)
                     status = 1
         elif status == 0:
             print(f'UNLOCKED pin group {fp} ({desc}): add it with --update-lock or copy it from '
