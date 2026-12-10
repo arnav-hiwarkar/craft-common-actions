@@ -1,0 +1,75 @@
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+
+DRIVER = Path(__file__).resolve().parents[2] / "tools/bench/export_ab.py"
+SPEC = importlib.util.spec_from_file_location("export_ab", DRIVER)
+ab = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ab)
+
+
+def observations(base, head, *, warmup=200):
+    series = {"base": base, "head": head}
+    return [
+        {
+            "side": side, "rep": rep, "exit": 0, "warmup": warm, "loaded": False,
+            "metrics": {
+                "cpu_s": warmup if warm else series[side][rep - 1],
+                "wall_s": 10 if side == "head" else 1,
+                "max_rss_bytes": 1000, "peak_footprint_bytes": 1000,
+            },
+            "files": {"output.mov": {"sha256": "equal", "bytes": 100}},
+        }
+        for side, rep, warm in ab.plan()
+    ]
+
+
+class BenchGateTests(unittest.TestCase):
+    def setUp(self):
+        self.args = SimpleNamespace(
+            cpu_pct=3, mad_factor=4, cpu_gain=None, memory_gain=None,
+            require_instructions=False, quality="bytes",
+        )
+
+    def test_warmup_and_interleaving(self):
+        plan = list(ab.plan())
+        self.assertEqual(plan[:2], [("base", 0, True), ("head", 0, True)])
+        self.assertEqual([side for side, _, _ in plan[2:]], list(("base", "head", "head", "base") * 2 + ("base", "head")))
+
+    def test_control_ignores_wall_and_warmup(self):
+        report = ab.evaluate(self.args, observations([100] * 5, [100] * 5))
+        self.assertEqual(report["verdict"], "pass")
+        self.assertEqual(report["metrics"]["cpu_s"]["base_median"], 100)
+        self.assertGreater(report["metrics"]["wall_s"]["head"], report["metrics"]["wall_s"]["base"])
+
+    def test_regression_and_noise_budget(self):
+        report = ab.evaluate(self.args, observations([100] * 5, [105] * 5))
+        self.assertEqual(report["metrics"]["cpu_s"]["status"], "regression")
+        self.assertEqual(report["verdict"], "fail")
+        report = ab.evaluate(self.args, observations([98, 98, 100, 102, 102], [105] * 5))
+        self.assertEqual(report["verdict"], "pass")
+
+    def test_claim_must_exceed_noise_and_reach_threshold(self):
+        self.args.cpu_gain = 3
+        report = ab.evaluate(self.args, observations([98, 98, 100, 102, 102], [96] * 5))
+        self.assertEqual(report["metrics"]["cpu_s"]["status"], "claim-unproven")
+        self.assertEqual(report["verdict"], "fail")
+        report = ab.evaluate(self.args, observations([100] * 5, [96] * 5))
+        self.assertEqual(report["verdict"], "pass")
+
+    def test_loaded_pair_missing_memory_and_changed_bytes(self):
+        rows = observations([100] * 5, [100] * 5)
+        rows[-1]["loaded"] = True
+        self.assertEqual(ab.evaluate(self.args, rows)["verdict"], "inconclusive")
+        rows[-1]["loaded"] = False
+        memory = "peak_footprint_bytes" if ab.IS_MAC else "max_rss_bytes"
+        rows[-1]["metrics"][memory] = None
+        self.assertEqual(ab.evaluate(self.args, rows)["verdict"], "inconclusive")
+        rows[-1]["metrics"][memory] = 1000
+        rows[-1]["files"] = {"output.mov": {"sha256": "different", "bytes": 100}}
+        self.assertEqual(ab.evaluate(self.args, rows)["quality"]["status"], "different-bytes")
+
+    def test_macos_counts_are_bytes_and_zero_is_unknown(self):
+        counters = ab.mac_counters("      123  peak memory footprint\n      0  instructions retired\n")
+        self.assertEqual(counters, {"peak_footprint_bytes": 123, "instructions_retired": None})

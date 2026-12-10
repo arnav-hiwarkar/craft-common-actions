@@ -1,0 +1,112 @@
+name: Test export A/B bench gate
+
+on:
+  push:
+    branches: [main, 'xc/**']
+    paths:
+      - .github/workflows/bench-gate.yml
+      - .github/workflows/test-bench-gate.yml
+      - tools/bench/**
+      - refset/**
+      - tests/bench/**
+      - tests/refset/**
+  pull_request:
+    paths:
+      - .github/workflows/bench-gate.yml
+      - .github/workflows/test-bench-gate.yml
+      - tools/bench/**
+      - refset/**
+      - tests/bench/**
+      - tests/refset/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  control:
+    uses: ./.github/workflows/bench-gate.yml
+    with:
+      base-sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      head-sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      adapter: tests/bench/fixtures/smoke-adapter.sh
+      tier: 0
+      case: SMOKE
+      edit: e0
+      format: h264
+      quality: vmaf
+      video-file: output.y4m
+      artifact-name: export-ab-control
+
+  mac-control:
+    uses: ./.github/workflows/bench-gate.yml
+    with:
+      base-sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      head-sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      adapter: tests/bench/fixtures/smoke-adapter.sh
+      runner: macos-15
+      tier: 0
+      case: SMOKE
+      edit: e0
+      format: h264
+      quality: bytes
+      artifact-name: export-ab-mac-control
+
+  regression-and-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the CI quality oracle
+        run: bash tools/bench/setup-oracle.sh
+      - name: Exercise the driver, scorer and schema
+        env:
+          BENCH_SCORE_REQUIRE_TOOLS: '1'
+        run: |
+          python3 -m unittest discover -s tests/bench
+          python3 -m unittest discover -s tests/refset
+      - name: Regenerate and compare the media lock
+        run: |
+          bash refset/media.sh "$RUNNER_TEMP/media-one" --allow-unlocked
+          bash refset/media.sh "$RUNNER_TEMP/media-two" --allow-unlocked
+          cmp "$RUNNER_TEMP/media-one/media.sha256" "$RUNNER_TEMP/media-two/media.sha256"
+      - name: A seeded five-percent CPU regression returns a failing verdict
+        env:
+          BENCH_TOOLS: ${{ github.workspace }}
+        run: |
+          work="$RUNNER_TEMP/seed"
+          mkdir -p "$work"/{base,head,build,shared}
+          touch "$work/head/seed-cpu-regression"
+          cp tests/bench/fixtures/smoke-export.py "$work/build/export.py"
+          status=0
+          python3 tools/bench/export_ab.py \
+            --base-dir "$work/base" --head-dir "$work/head" \
+            --base-build "$work/build" --head-build "$work/build" --shared "$work/shared" \
+            --out "$work/evidence" --trials "$work/trials" \
+            --adapter tests/bench/fixtures/smoke-adapter.sh \
+            --case SMOKE --tier 0 --edit e0 --format h264 --quality bytes || status=$?
+          test "$status" = 3
+          python3 - "$work/evidence/summary.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          report = json.loads(Path(sys.argv[1]).read_text())
+          assert report["verdict"] == "fail", report
+          assert report["metrics"]["cpu_s"]["status"] == "regression", report
+          assert report["quality"]["status"] == "pass", report
+          PY
+      - name: Upload seeded verdict and observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: export-ab-seeded-regression
+          path: |
+            ${{ runner.temp }}/seed/evidence
+            ${{ runner.temp }}/media-one/media.sha256
+          if-no-files-found: error

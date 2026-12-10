@@ -1,0 +1,11 @@
+# REFSET media lock, format 1. Written by refset/media.sh; regenerate and check with:
+#   bash refset/media.sh OUTPUT_DIR
+# portable = Python stdlib only, same bytes everywhere. pin <fingerprint> = per-toolchain bytes.
+# portable
+b56c15bebcfc9d1a7c7faee69cd55b8e1484bab6087c290fcaad2283b00b6adf  smoke_sdr709_640x360_30p_2s.y4m
+27a61fa29708ebcdb884dbec6d2ba94d945930acaafbb0ee4031825da748f1c6  tone_tri1k_48k_s16_2ch_5s.wav
+# pin 153e669c760e7bce ffmpeg version 9.0.2 | libavcodec 63. 1.102 / 63. 1.102 | libavformat 63. 1.102 / 63. 1.102 | x264 - core 165 r3222 b35605a | zlib 1.2.12 | arm64
+897f9569b7cb7dd5699c26af90ab36e655ea1461fb68645771e0702ef6db44a4  smoke_sdr709_640x360_30p_2s.mp4
+40388ef17283aec992fb4ebb248f727022f8f13e97748c08ed35942c2b11152b  clip1080_sdr709_30p_5s.mp4
+7da807fd005e8ab629945d3bb2923038f093ae0c73beda08ac9c5285ae551795  lowerthird1080_prores4444_30p_5s.mov
+e7c420f812661771f5501b2ad94c1dfe1515175fa4ff18945313f7b31d1ca5f7  still6000x4000_rgb.png

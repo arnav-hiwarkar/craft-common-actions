@@ -1,0 +1,1 @@
+{"schema":"craft.export-report/v1","app":"filmcraft","source":"canonical","jobs":[{"output":{"path":"/tmp/out/x.mp4"},"frames":10}]}
