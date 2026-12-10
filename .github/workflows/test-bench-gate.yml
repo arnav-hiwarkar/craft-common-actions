@@ -41,6 +41,8 @@ jobs:
       artifact-name: export-ab-control
 
   mac-control:
+    # Fork only: XC_LINUX_ONLY=1 (repository variable) runs Linux CI only (D37); unset, it runs.
+    if: vars.XC_LINUX_ONLY != '1'
     uses: ./.github/workflows/bench-gate.yml
     with:
       base-sha: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -36,6 +36,8 @@ jobs:
           export RUSTUP_TOOLCHAIN=1.100.0
           RUN_NATIVE_CARGO_FIXTURE=1 FIXTURE_EXPECTED_RUST_VERSION=1.100.0 python3 -m unittest discover -s tests -p test_cargo_runner_fixture.py -v
   freebsd:
+    # Fork only: XC_LINUX_ONLY=1 (repository variable) runs Linux CI only (D37); unset, it runs.
+    if: vars.XC_LINUX_ONLY != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

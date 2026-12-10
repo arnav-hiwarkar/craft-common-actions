@@ -39,6 +39,8 @@ jobs:
       - name: Exercise real libtest and bounded synthetic failures
         run: RUN_REAL_LIBTEST_FIXTURES=1 python3 -m unittest discover -s tests -p test_libtest_isolation.py -v
   freebsd:
+    # Fork only: XC_LINUX_ONLY=1 (repository variable) runs Linux CI only (D37); unset, it runs.
+    if: vars.XC_LINUX_ONLY != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
