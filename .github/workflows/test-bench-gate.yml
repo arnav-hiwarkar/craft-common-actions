@@ -41,7 +41,6 @@ jobs:
       artifact-name: export-ab-control
 
   mac-control:
-    # Fork only: XC_LINUX_ONLY=1 (repository variable) runs Linux CI only (D37); unset, it runs.
     if: vars.XC_LINUX_ONLY != '1'
     uses: ./.github/workflows/bench-gate.yml
     with:
@@ -90,6 +89,7 @@ jobs:
           BENCH_EDIT: e0
           BENCH_FORMAT: h264
           BENCH_QUALITY: bytes
+          BENCH_GATE_MEMORY: 'false'
         run: |
           export BENCH_RUN_ROOT="$RUNNER_TEMP/seed"
           export BASE_DIR="$BENCH_RUN_ROOT/base"
@@ -116,6 +116,7 @@ jobs:
           from pathlib import Path
           report = json.loads(Path(sys.argv[1]).read_text())
           assert report["metrics"]["cpu_s"]["status"] == "regression", report
+          assert report["metrics"]["max_rss_bytes"]["status"] == "report-only", report
           assert report["quality"]["status"] == "pass", report
           PY
       - name: Upload seeded verdict and observations

@@ -55,6 +55,10 @@ on:
         description: Minimum peak memory improvement percentage to prove, or empty
         type: string
         default: ''
+      gate-memory:
+        description: Include the measured memory change in the gate verdict
+        type: boolean
+        default: true
       require-instructions:
         description: Fail if macOS does not provide retired instructions
         type: boolean
@@ -90,6 +94,7 @@ jobs:
       BENCH_MAX_VMAF_DROP: ${{ inputs.max-vmaf-drop }}
       BENCH_CPU_GAIN: ${{ inputs.cpu-gain }}
       BENCH_MEMORY_GAIN: ${{ inputs.memory-gain }}
+      BENCH_GATE_MEMORY: ${{ inputs.gate-memory }}
       BENCH_REQUIRE_INSTRUCTIONS: ${{ inputs.require-instructions }}
       BASE_DIR: ${{ github.workspace }}/bench-base
       HEAD_DIR: ${{ github.workspace }}/bench-head
