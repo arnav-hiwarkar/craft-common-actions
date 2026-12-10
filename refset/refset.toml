@@ -25,6 +25,23 @@ run = ["cargo", "xtask", "bench", "--quick"]
 notes = "regressions only; the A/B driver compares base and head builds of {app} in one job"
 
 [[case]]
+id = "T0-demo"
+title = "EffectCraft built-in demo export"
+app = "effectcraft"
+classes = ["MICRO"]
+tier = 0
+status = "ready"
+runs_on = ["ubuntu"]
+edits = ["e0"]
+formats = ["gif"]
+res = []
+vmaf = false
+max_gb = 4
+validates = []
+provenance = "built-in original EffectCraft demo composition"
+run = ["cargo", "xtask", "bench", "--scenario", "demo", "--quick", "--format", "gif", "--pin-matrix"]
+
+[[case]]
 id = "F1"
 title = "3-min 4K30 edit: graded A-roll, 30 % cutaways, title, AAC bed, linked EffectCraft comp"
 app = "filmcraft"

@@ -64,7 +64,7 @@ FIELDS = {
     'notes': (str, False),
 }
 TOP = {'schema', 'case'}
-ID = re.compile(r'^(?:[TFE][0-9]+|SMOKE)$')
+ID = re.compile(r'^(?:[TFE][0-9]+|T0-demo|SMOKE)$')
 LEDGER = re.compile(r'^L[0-9]{3}$')
 
 
