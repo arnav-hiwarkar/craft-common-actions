@@ -1430,7 +1430,7 @@ bounds each platform build; the manifest merge has its own 15-minute limit.
 ### 12. `svt-av1.yml`
 
 Builds craft-libs' vendored SVT-AV1 encoder (`vendor/svt-av1`) as a static library per target,
-caches it, and runs the `svt/` workspace tests against it. Inputs: `craft-libs-repository` and
+caches it, and runs clippy and the `svt/` workspace tests against it. Inputs: `craft-libs-repository` and
 `craft-libs-ref` (default: the caller's repository and commit), `targets` (JSON list, default
 `["x86_64-unknown-linux-gnu"]`; Linux only for now), `toolchain` (default `1.95`) and
 `bindings-artifact` (an artifact with a freshly generated `bindings.rs` to test instead of the

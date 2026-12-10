@@ -77,6 +77,7 @@ jobs:
       - uses: step-security/dtolnay-rust-toolchain@8dd607977d06adf4ed49b190381e74c17a9dd25f # v1.0.0
         with:
           toolchain: ${{ inputs.toolchain }}
+          components: clippy
       - name: Use the generated bindings
         if: inputs.bindings-artifact != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -127,6 +128,10 @@ jobs:
             exit 1
           fi
           echo "cache hit: ${HIT:-false}; build + test with the cached library: $(( $(date +%s) - start )) s (M)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Clippy on the svt workspace
+        env:
+          CRAFT_SVT_AV1_LIB_DIR: ${{ env.CACHE_DIR }}
+        run: cargo clippy --manifest-path svt/Cargo.toml --all-targets --locked -- -D warnings
       # The stamp is what keeps a stale or damaged cache from being linked: prove both are refused
       # and rebuilt from source (the first rebuild is a cold cmake build, the second reuses it).
       - name: A corrupt stamp or archive is rebuilt, not linked
