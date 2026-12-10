@@ -64,22 +64,27 @@ class Refusals(unittest.TestCase):
     def setUp(self):
         self.cases = manifest.load_manifest(REFSET / 'refset.toml')
 
-    def refused(self, cid, change, lock_names=None):
-        cases = copy.deepcopy(self.cases)
-        change(cases[cid])
-        # Written by hand: dump_manifest would refuse the broken entry before loads_manifest sees it.
+    @staticmethod
+    def text(cases):
+        # Written by hand: dump_manifest would refuse a broken entry before loads_manifest sees it.
         lines = [f'schema = {manifest.SCHEMA}']
         for entry in cases.values():
             lines += ['', '[[case]]'] + [f'{k} = {manifest._value(v)}' for k, v in entry.items()]
-        text = '\n'.join(lines) + '\n'
+        return '\n'.join(lines) + '\n'
+
+    def refused(self, cid, change):
+        cases = copy.deepcopy(self.cases)
+        change(cases[cid])
         with self.assertRaises(manifest.ManifestError):
-            manifest.loads_manifest(text, lock_names)
+            manifest.loads_manifest(self.text(cases))
+
+    def test_the_unchanged_text_loads(self):
+        self.assertEqual(manifest.loads_manifest(self.text(self.cases)), self.cases)
 
     def test_unknown_keys(self):
         self.refused('E2', lambda c: c.update(colour='red'))
-        text = manifest.dump_manifest(self.cases) + 'extra = 1\n'
         with self.assertRaises(manifest.ManifestError):
-            manifest.loads_manifest(text.replace('schema = 1', 'schema = 1\nextra = 1', 1))
+            manifest.loads_manifest('extra = 1\n' + manifest.dump_manifest(self.cases))
 
     def test_inconsistent_entries(self):
         mutations = {

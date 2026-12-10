@@ -29,7 +29,7 @@ secrets and disables credential persistence in the checkouts.
 | --- | --- |
 | `prepare` | Run once from head. Stage immutable input files in `BENCH_SHARED`. For VMAF, create the lossless SDR reference at `BENCH_SHARED/reference`. |
 | `build` | Run for each distinct checkout, with `BENCH_CHECKOUT` and `BENCH_BUILD_DIR` set. Build the required CLI(s) with identical flags and profile, and isolate the build outputs by directory. |
-| `sample` | Run from each checkout after both builds finish. End with `exec` of the prebuilt workload so process counters describe it. Write outputs under the empty `BENCH_OUTPUT_DIR` and optionally write the app JSON report to `BENCH_REPORT`. |
+| `sample` | Run from each checkout after both builds finish. End with `exec` of the prebuilt workload so process counters describe it. Write outputs under the empty `BENCH_OUTPUT_DIR` and optionally write the app JSON report to `BENCH_REPORT` or native probes to `BENCH_PROBES`. |
 
 All phases receive `BENCH_CASE`, `BENCH_EDIT`, `BENCH_FORMAT`, `BENCH_SHARED`
 and `BENCH_TOOLS`. An e1–e4 adapter includes the cold export and the edit in one
@@ -70,3 +70,12 @@ footage claim. The smoke adapter uses original generated media.
 Export reports are normalized against [schema v1](export-report.schema.json).
 An absent measurement remains `null`. The FFmpeg binary is a CI oracle and
 fixture tool used as a subprocess. It is outside app build and release steps.
+
+### EffectCraft probe evidence
+
+A probe adapter can put raw xtask bench rows in `BENCH_PROBES` under
+`pin_rows` and the native `ui.perf` snapshot result under `ui_perf` in the
+same JSON object. Keep the raw pin row order and include the thread count in
+`settings.threads`. Select `quality: pins` to require the complete ordered
+pin sets to match across repetitions and builds. The UI snapshot is evidence
+for inspection, with its elapsed window, counts, and pass times.

@@ -121,6 +121,7 @@ def sample(args, case, side, rep, warmup):
         "BENCH_BUILD_DIR": str(getattr(args, f"{side}_build")),
         "BENCH_OUTPUT_DIR": str(output),
         "BENCH_REPORT": str(logs / "report.json"),
+        "BENCH_PROBES": str(logs / "probes.json"),
     }
     load = start_load(args.load_policy, args.max_load, args.wait_seconds)
     status, metrics = timed(
@@ -140,7 +141,41 @@ def sample(args, case, side, rep, warmup):
         from report import normalize_report
 
         record["report"] = normalize_report(json.loads(report_path.read_text()), case["app"])
+    probe_path = logs / "probes.json"
+    if probe_path.is_file():
+        if case["app"] != "effectcraft":
+            raise ValueError("native probe reports currently require an EffectCraft case")
+        record["probes"] = read_probes(probe_path)
     return record
+
+
+def read_probes(path):
+    payload = json.loads(path.read_text())
+    if not isinstance(payload, dict) or payload.keys() - {"pin_rows", "ui_perf"}:
+        raise ValueError("probe report expects pin_rows and/or ui_perf")
+    pins = []
+    for row in payload.get("pin_rows", []):
+        if row.get("ok") is not True:
+            raise ValueError("EffectCraft pin probe failed")
+        if row["run"] == "open":
+            continue
+        hashes = row["output_pins"]
+        if not isinstance(hashes, list) or not hashes or not all(
+            isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item) for item in hashes
+        ):
+            raise ValueError("expected ordered SHA-256 output pins")
+        pins.append({
+            "scenario": row["scenario"], "run": row["run"],
+            "settings": row["settings"], "output_pins": hashes,
+        })
+    ui = payload.get("ui_perf")
+    if ui is not None:
+        for name in ("uiPasses", "viewerFrames"):
+            if type(ui.get(name)) is not int or ui[name] < 0:
+                raise ValueError(f"invalid EffectCraft UI count: {name}")
+    result = {"pin_rows": pins, "ui_perf": ui}
+    json.dumps(result, allow_nan=False)
+    return result
 
 
 def compare_metric(rows, key, regression_pct, mad_factor, gain_pct):
@@ -171,6 +206,11 @@ def compare_metric(rows, key, regression_pct, mad_factor, gain_pct):
 def compare_quality(args, rows):
     if args.quality == "metrics":
         return {"status": "not-requested"}
+    if args.quality == "pins":
+        pins = [row.get("probes", {}).get("pin_rows") for row in rows]
+        if any(not value for value in pins):
+            return {"status": "unknown", "reason": "missing EffectCraft output pins"}
+        return {"status": "pass" if all(value == pins[0] for value in pins) else "different-pins"}
     if any(not row["files"] or any(f["bytes"] == 0 for f in row["files"].values()) for row in rows):
         return {"status": "unknown", "reason": "empty or missing output"}
     if args.quality == "bytes":
@@ -251,7 +291,7 @@ def arguments():
     for flag in ("case", "edit", "format"):
         parser.add_argument(f"--{flag}", required=True)
     parser.add_argument("--tier", type=int, choices=range(3), required=True)
-    parser.add_argument("--quality", choices=("metrics", "bytes", "vmaf"), required=True)
+    parser.add_argument("--quality", choices=("metrics", "bytes", "pins", "vmaf"), required=True)
     parser.add_argument("--reference", type=lambda value: Path(value).resolve())
     parser.add_argument("--video-file", default="output.mp4")
     parser.add_argument("--max-vmaf-drop", type=finite_nonnegative, default=0)
@@ -287,7 +327,7 @@ def main():
             if row["exit"]:
                 break
         result = evaluate(args, rows)
-    except (KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
         result["reason"] = str(exc)
 
     summary = {

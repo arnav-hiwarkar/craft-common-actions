@@ -36,7 +36,7 @@ on:
         type: string
         required: true
       quality:
-        description: metrics, bytes, or vmaf
+        description: metrics, bytes, pins, or vmaf
         type: string
         required: true
       video-file:
@@ -105,7 +105,7 @@ jobs:
         run: |
           [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$BENCH_TIER" =~ ^[012]$ ]]
-          [[ "$BENCH_QUALITY" =~ ^(metrics|bytes|vmaf)$ ]]
+          [[ "$BENCH_QUALITY" =~ ^(metrics|bytes|pins|vmaf)$ ]]
           if [[ "$RUNNER_OS" != macOS && "$RUNNER_OS/$RUNNER_ARCH" != Linux/X64 ]]; then
             echo "Use a GitHub-hosted Linux x64 or macOS runner" >&2
             exit 2

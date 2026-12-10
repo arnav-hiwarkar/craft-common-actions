@@ -29,7 +29,7 @@ SIZE = '160x96'
 # Fast settings and a low bitrate so the encode is visibly lossy and the fixtures build in seconds.
 VP9 = ['-c:v', 'libvpx-vp9', '-b:v', '150k', '-deadline', 'realtime', '-cpu-used', '8', '-g', '12']
 AV1 = {
-    'libaom-av1': ['-c:v', 'libaom-av1', '-b:v', '150k', '-usage', 'realtime', '-cpu-used', '10', '-g', '12'],
+    'libaom-av1': ['-c:v', 'libaom-av1', '-b:v', '150k', '-usage', 'realtime', '-cpu-used', '8', '-g', '12'],
     'libsvtav1': ['-c:v', 'libsvtav1', '-b:v', '150k', '-preset', '12', '-g', '12'],
     'librav1e': ['-c:v', 'librav1e', '-b:v', '150k', '-speed', '10', '-g', '12'],
 }
