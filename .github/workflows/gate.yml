@@ -82,7 +82,7 @@ on:
         required: false
         default: 0
       shard-rules:
-        description: "Fork only (D37). On a pull request: rules that set how many shard legs run, in place of a caller job that checks the changed paths (one fewer queued job before the legs). Rules are separated by `;` or newlines. Each is `<N> <glob> <glob>...`, and the first rule with a glob that matches a changed path (merge commit against its first parent, renames count both names; Bash globs, `*` also matches `/`) sets N. A rule with no glob matches anything. N = 0 runs the unsharded `gate (<os>)` leg with `command`. N must be at most test-shards, which every other event runs. Not with archive-command, shard-members, select-tests or warm-split. Empty (default): test-shards on every event"
+        description: "Fork only (D37). On a pull request: rules that set how many shard legs run, in place of a caller job that checks the changed paths (one fewer queued job before the legs). Rules are separated by `;` or newlines. Each is `<N> <glob> <glob>...`, and the first rule with a glob that matches a changed path (merge commit against its first parent, renames count both names; Bash globs, `*` also matches `/`) sets N. A rule with no glob matches anything. N = 0 runs the unsharded `gate (<os>)` leg with `command`. N must be at most test-shards, which every other event runs. Not with archive-command, shard-members, select-tests, warm-split or markdown-only-skips-tests. Empty (default): test-shards on every event"
         type: string
         required: false
         default: ""
@@ -429,22 +429,27 @@ jobs:
         env:
           RULES: ${{ inputs.shard-rules }}
           MAX: ${{ inputs.test-shards }}
-          CONFLICT: ${{ inputs.archive-command != '' || inputs.shard-members != '' || inputs.select-tests || inputs.warm-split }}
+          CONFLICT: ${{ inputs.archive-command != '' || inputs.shard-members != '' || inputs.select-tests || inputs.warm-split || inputs.markdown-only-skips-tests }}
         run: |
           set -euo pipefail
           if [ "$CONFLICT" = true ]; then
-            echo "::error::shard-rules does not work with archive-command, shard-members, select-tests or warm-split"
+            echo "::error::shard-rules does not work with archive-command, shard-members, select-tests, warm-split or markdown-only-skips-tests"
             exit 1
           fi
+          list=$(mktemp)
+          if ! git -C "$GITHUB_WORKSPACE" diff -z --name-only --no-renames HEAD^1 HEAD -- > "$list"; then
+            echo "::warning::shard-rules could not list the changed paths; test-shards ($MAX) shard(s) run."
+            echo "count=$MAX" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           changed=()
-          while IFS= read -r -d '' file; do changed+=("$file"); done \
-            < <(git -C "$GITHUB_WORKSPACE" diff -z --name-only --no-renames HEAD^1 HEAD --)
+          while IFS= read -r -d '' file; do changed+=("$file"); done < "$list"
           count=""
           while IFS= read -r rule; do
             read -r -a words <<< "$rule"
             [ "${#words[@]}" -gt 0 ] || continue
             n=${words[0]}
-            if [[ ! "$n" =~ ^[0-9]+$ ]] || [ "$n" -gt "$MAX" ]; then
+            if [[ ! "$n" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$n" -gt "$MAX" ]; then
               echo "::error::shard-rules: '$n' is not a whole number from 0 to test-shards ($MAX)"
               exit 1
             fi
