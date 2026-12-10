@@ -1,0 +1,188 @@
+name: Export A/B bench gate
+
+on:
+  workflow_call:
+    inputs:
+      base-sha:
+        description: Full commit SHA for the baseline in the caller's repository
+        type: string
+        required: true
+      head-sha:
+        description: Full commit SHA for the candidate in the caller's repository
+        type: string
+        required: true
+      adapter:
+        description: Repository-relative path to the benchmark adapter in head
+        type: string
+        required: true
+      runner:
+        description: Standard GitHub-hosted Ubuntu x64 or macOS runner label
+        type: string
+        default: ubuntu-24.04
+      tier:
+        description: Maximum REFSET tier allowed for this job, 0 through 2
+        type: number
+        required: true
+      case:
+        description: REFSET case ID
+        type: string
+        required: true
+      edit:
+        description: REFSET edit ID
+        type: string
+        required: true
+      format:
+        description: Format listed for the case in REFSET
+        type: string
+        required: true
+      quality:
+        description: metrics, bytes, pins, or vmaf
+        type: string
+        required: true
+      video-file:
+        description: Relative file inside each sample's products directory for VMAF
+        type: string
+        default: output.mp4
+      max-vmaf-drop:
+        description: Maximum permitted drop in worst observed VMAF
+        type: number
+        default: 0
+      cpu-gain:
+        description: Minimum CPU improvement percentage to prove, or empty
+        type: string
+        default: ''
+      memory-gain:
+        description: Minimum peak memory improvement percentage to prove, or empty
+        type: string
+        default: ''
+      require-instructions:
+        description: Fail if macOS does not provide retired instructions
+        type: boolean
+        default: false
+      artifact-name:
+        description: Evidence artifact name, unique among caller jobs
+        type: string
+        default: export-ab
+    outputs:
+      verdict:
+        description: pass, fail, inconclusive, or error
+        value: ${{ jobs.compare.outputs.verdict || 'error' }}
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    outputs:
+      verdict: ${{ steps.benchmark.outputs.verdict }}
+    env:
+      BASE_SHA: ${{ inputs.base-sha }}
+      HEAD_SHA: ${{ inputs.head-sha }}
+      ADAPTER_FILE: ${{ inputs.adapter }}
+      BENCH_CASE: ${{ inputs.case }}
+      BENCH_EDIT: ${{ inputs.edit }}
+      BENCH_FORMAT: ${{ inputs.format }}
+      BENCH_TIER: ${{ inputs.tier }}
+      BENCH_QUALITY: ${{ inputs.quality }}
+      BENCH_VIDEO_FILE: ${{ inputs.video-file }}
+      BENCH_MAX_VMAF_DROP: ${{ inputs.max-vmaf-drop }}
+      BENCH_CPU_GAIN: ${{ inputs.cpu-gain }}
+      BENCH_MEMORY_GAIN: ${{ inputs.memory-gain }}
+      BENCH_REQUIRE_INSTRUCTIONS: ${{ inputs.require-instructions }}
+      BASE_DIR: ${{ github.workspace }}/bench-base
+      HEAD_DIR: ${{ github.workspace }}/bench-head
+      BENCH_TOOLS: ${{ github.workspace }}/bench-gate-tools
+    steps:
+      - name: Harden runner
+        if: runner.os == 'Linux'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Check selectors
+        shell: bash
+        run: |
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$BENCH_TIER" =~ ^[012]$ ]]
+          [[ "$BENCH_QUALITY" =~ ^(metrics|bytes|pins|vmaf)$ ]]
+          if [[ "$RUNNER_OS" != macOS && "$RUNNER_OS/$RUNNER_ARCH" != Linux/X64 ]]; then
+            echo "Use a GitHub-hosted Linux x64 or macOS runner" >&2
+            exit 2
+          fi
+      - name: Check out benchmark tools at the called workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: bench-gate-tools
+          persist-credentials: false
+      - name: Check out base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.base-sha }}
+          path: bench-base
+          persist-credentials: false
+      - name: Check out head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.head-sha }}
+          path: bench-head
+          persist-credentials: false
+      - name: Set up VMAF oracle
+        if: inputs.quality == 'vmaf'
+        shell: bash
+        run: bash "$BENCH_TOOLS/tools/bench/setup-oracle.sh"
+      - name: Prepare fixtures and build both revisions
+        shell: bash
+        run: |
+          python3 - <<'PY' >> "$GITHUB_ENV"
+          import os
+          from pathlib import Path
+          from subprocess import check_output
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          head = Path(os.environ["HEAD_DIR"]).resolve()
+          value = os.environ["ADAPTER_FILE"]
+          adapter = (head / value).resolve()
+          if Path(value).is_absolute() or not adapter.is_relative_to(head) or not adapter.is_file():
+              raise SystemExit("Adapter must be a file inside the head checkout")
+          if any(char in value for char in ("\r", "\n")):
+              raise SystemExit("Invalid adapter path")
+          for side in ("BASE", "HEAD"):
+              checkout = os.environ[f"{side}_DIR"]
+              sha = check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
+              if sha != os.environ[f"{side}_SHA"]:
+                  raise SystemExit(f"Unexpected {side} revision: {sha}")
+          print(f"BENCH_ADAPTER={adapter}")
+          print(f"BENCH_SHARED={root / 'bench-shared'}")
+          PY
+          export BENCH_ADAPTER="$HEAD_DIR/$ADAPTER_FILE"
+          export BENCH_SHARED="$RUNNER_TEMP/bench-shared"
+          mkdir "$BENCH_SHARED" "$RUNNER_TEMP/base-build"
+          (cd "$HEAD_DIR" && bash "$BENCH_ADAPTER" prepare)
+          (
+            cd "$BASE_DIR"
+            BENCH_CHECKOUT="$BASE_DIR" BENCH_BUILD_DIR="$RUNNER_TEMP/base-build" bash "$BENCH_ADAPTER" build
+          )
+          if [[ "$BASE_SHA" == "$HEAD_SHA" ]]; then
+            ln -s "$RUNNER_TEMP/base-build" "$RUNNER_TEMP/head-build"
+          else
+            mkdir "$RUNNER_TEMP/head-build"
+            (
+              cd "$HEAD_DIR"
+              BENCH_CHECKOUT="$HEAD_DIR" BENCH_BUILD_DIR="$RUNNER_TEMP/head-build" bash "$BENCH_ADAPTER" build
+            )
+          fi
+      - name: Run warm-up and interleaved measurements
+        id: benchmark
+        shell: bash
+        run: |
+          bash "$BENCH_TOOLS/tools/bench/run-gate.sh"
+      - name: Upload observations and verdict
+        if: always() && steps.benchmark.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: ${{ runner.temp }}/bench-evidence
+          if-no-files-found: error

@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/storytold/craft-common-actions/tools/bench/export-report.schema.json",
+  "title": "Craft export report v1",
+  "description": "What one export run did, in one shape for every app. null always means unknown (not measured, not reported, or reported by an older app); it never means zero. tools/bench/report.py turns today's EffectCraft and FilmCraft --json output into this shape and fills every absent nullable field with null.",
+  "type": "object",
+  "required": ["schema", "app", "source", "jobs", "environment", "probes"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "craft.export-report/v1"},
+    "app": {"enum": ["effectcraft", "filmcraft"]},
+    "source": {
+      "description": "Which producer shape this report was read from.",
+      "enum": ["canonical", "effectcraft-cli render --json", "filmcraft-cli export --json", "filmcraft-cli export --queue --json"]
+    },
+    "jobs": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/job"}},
+    "environment": {"$ref": "#/$defs/environment"},
+    "probes": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/probes"}]}
+  },
+  "$defs": {
+    "seconds": {"type": ["number", "null"], "minimum": 0},
+    "count": {"type": ["integer", "null"], "minimum": 0},
+    "job": {
+      "type": "object",
+      "required": ["name", "output", "frames", "wall_seconds", "frames_per_second", "stages", "counters", "engine", "warnings"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": ["string", "null"], "description": "The composition or sequence exported."},
+        "output": {
+          "type": "object",
+          "required": ["path", "bytes", "extra_files"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {"type": ["string", "null"]},
+            "bytes": {"$ref": "#/$defs/count"},
+            "extra_files": {"type": "array", "items": {"type": "string"}, "default": []}
+          }
+        },
+        "frames": {"$ref": "#/$defs/count"},
+        "wall_seconds": {"$ref": "#/$defs/seconds"},
+        "frames_per_second": {"$ref": "#/$defs/seconds"},
+        "stages": {
+          "description": "Busy seconds per stage. Stages overlap, so they are not a sum and none exceeds wall_seconds. null: not measured apart from another stage.",
+          "type": "object",
+          "required": ["render_seconds", "encode_seconds", "write_seconds", "encode_write_seconds", "audio_seconds"],
+          "additionalProperties": false,
+          "properties": {
+            "render_seconds": {"$ref": "#/$defs/seconds"},
+            "encode_seconds": {"$ref": "#/$defs/seconds"},
+            "write_seconds": {"$ref": "#/$defs/seconds"},
+            "encode_write_seconds": {"$ref": "#/$defs/seconds"},
+            "audio_seconds": {"$ref": "#/$defs/seconds"}
+          }
+        },
+        "counters": {
+          "description": "Stage counters. Named counters are listed; an app may add others (non-negative integer or null).",
+          "type": "object",
+          "required": ["gpu_fallback_frames", "offline_media"],
+          "additionalProperties": {"$ref": "#/$defs/count"},
+          "properties": {
+            "gpu_fallback_frames": {"$ref": "#/$defs/count"},
+            "offline_media": {"$ref": "#/$defs/count"}
+          }
+        },
+        "engine": {
+          "type": "object",
+          "required": ["renderer", "encoder", "encoder_kind", "declines"],
+          "additionalProperties": false,
+          "properties": {
+            "renderer": {"type": ["string", "null"], "description": "The compositor that ran, as the app names it."},
+            "encoder": {"type": ["string", "null"], "description": "The video encoder that ran, as the app names it."},
+            "encoder_kind": {"enum": ["hardware", "software", null]},
+            "declines": {
+              "description": "Engines asked for that declined, and why. null: the app does not report declines in a structured form.",
+              "anyOf": [
+                {"type": "null"},
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["stage", "engine", "reason"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "stage": {"enum": ["render", "encode"]},
+                      "engine": {"type": "string"},
+                      "reason": {"type": ["string", "null"]}
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "warnings": {"type": "array", "items": {"type": "string"}, "default": []}
+      }
+    },
+    "environment": {
+      "type": "object",
+      "required": ["thermal_state", "low_power_mode", "energy_j"],
+      "additionalProperties": false,
+      "properties": {
+        "thermal_state": {"enum": ["nominal", "fair", "serious", "critical", null]},
+        "low_power_mode": {"type": ["boolean", "null"]},
+        "energy_j": {"$ref": "#/$defs/seconds"}
+      }
+    },
+    "probes": {
+      "description": "Optional measurement instruments (the P0-EC-PROBES trail). Named probes are typed; other keys are kept as given.",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "memory": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"peak_phys_footprint_bytes": {"$ref": "#/$defs/count"}}
+        },
+        "threads": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"requested": {"$ref": "#/$defs/count"}, "rayon": {"$ref": "#/$defs/count"}}
+        },
+        "ui": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"passes": {"$ref": "#/$defs/count"}, "repaints": {"$ref": "#/$defs/count"}}
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "sha256"],
+            "additionalProperties": false,
+            "properties": {"path": {"type": "string"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+          }
+        }
+      }
+    }
+  }
+}
