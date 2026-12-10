@@ -1436,9 +1436,9 @@ caches it, and runs clippy and the `svt/` workspace tests against it. Inputs: `c
 `bindings-artifact` (an artifact with a freshly generated `bindings.rs` to test instead of the
 committed one). The cache key is the vendored tree hash, the target, the build recipe and the C
 toolchain digest from `setup-native-c`. A miss runs `scripts/build-svt-av1.sh` from the vendored
-source; `craft-svt-av1-sys` links the cached library only when its stamp matches, and the job proves
-a corrupt stamp or archive is rebuilt instead of linked. The job summary records the cold build and
-cache-hit times.
+source; `craft-svt-av1-sys` links the cached library only when its stamp matches, and a cold run
+proves a corrupt stamp or archive is rebuilt instead of linked. The job summary records the time
+from cache restore to a usable library, for hits and misses alike.
 
 ```yaml
 jobs:

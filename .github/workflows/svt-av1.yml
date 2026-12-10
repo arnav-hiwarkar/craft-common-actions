@@ -94,6 +94,8 @@ jobs:
           set -euo pipefail
           tree=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["tree_sha256"])' vendor/svt-av1/SOURCE.json)
           echo "key=svt-av1-v1-$tree-$TARGET-${RECIPE:0:16}-${TOOLCHAIN:0:16}" >> "$GITHUB_OUTPUT"
+      - name: Start the native-library timer
+        run: echo "NATIVE_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Restore the built library
         id: cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -106,9 +108,14 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          start=$(date +%s)
           scripts/build-svt-av1.sh "$TARGET" "$CACHE_DIR"
-          echo "cold native build: $(( $(date +%s) - start )) s (M)" >> "$GITHUB_STEP_SUMMARY"
+      # Same span for a hit and a miss (restore through a usable library), so the two compare.
+      - name: Record the native-library time
+        env:
+          HIT: ${{ steps.cache.outputs.cache-hit }}
+          KEY: ${{ steps.key.outputs.key }}
+        run: |
+          echo "native library ready, cache hit=${HIT:-false} (key $KEY): $(( $(date +%s) - NATIVE_START )) s (M)" >> "$GITHUB_STEP_SUMMARY"
       - name: Save the built library
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -118,34 +125,34 @@ jobs:
       - name: Test the svt workspace against the cached library
         env:
           CRAFT_SVT_AV1_LIB_DIR: ${{ env.CACHE_DIR }}
-          HIT: ${{ steps.cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          start=$(date +%s)
           cargo test --manifest-path svt/Cargo.toml --locked 2>&1 | tee "$RUNNER_TEMP/test.log"
           if grep -q 'CRAFT_SVT_AV1_LIB_DIR rejected' "$RUNNER_TEMP/test.log"; then
             echo "::error::build.rs rejected the library this job just built or restored"
             exit 1
           fi
-          echo "cache hit: ${HIT:-false}; build + test with the cached library: $(( $(date +%s) - start )) s (M)" >> "$GITHUB_STEP_SUMMARY"
       - name: Clippy on the svt workspace
         env:
           CRAFT_SVT_AV1_LIB_DIR: ${{ env.CACHE_DIR }}
         run: cargo clippy --manifest-path svt/Cargo.toml --all-targets --locked -- -D warnings
       # The stamp is what keeps a stale or damaged cache from being linked: prove both are refused
-      # and rebuilt from source (the first rebuild is a cold cmake build, the second reuses it).
+      # and rebuilt from source. Damage happens in place, in the directory the tests just linked
+      # (already saved above), so Cargo must notice the changed files itself. Runs only on a cold
+      # build, so a cache hit stays cheap; it adds one more cmake build there (the second reuses it).
       - name: A corrupt stamp or archive is rebuilt, not linked
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          CRAFT_SVT_AV1_LIB_DIR: ${{ env.CACHE_DIR }}
         run: |
           set -euo pipefail
+          cp "$CACHE_DIR/craft-svt-av1.stamp" "$RUNNER_TEMP/good.stamp"
           for damage in stamp archive; do
-            bad="$RUNNER_TEMP/bad-$damage"
-            rm -rf "$bad"
-            cp -R "$CACHE_DIR" "$bad"
             case $damage in
-              stamp) sed -i 's/^source .*/source 0000000000000000000000000000000000000000000000000000000000000000/' "$bad/craft-svt-av1.stamp" ;;
-              archive) printf 'x' >> "$bad/lib/libSvtAv1Enc.a" ;;
+              stamp) sed -i 's/^source .*/source 0000000000000000000000000000000000000000000000000000000000000000/' "$CACHE_DIR/craft-svt-av1.stamp" ;;
+              archive) cp "$RUNNER_TEMP/good.stamp" "$CACHE_DIR/craft-svt-av1.stamp"; printf 'x' >> "$CACHE_DIR/lib/libSvtAv1Enc.a" ;;
             esac
-            CRAFT_SVT_AV1_LIB_DIR="$bad" cargo build --manifest-path svt/Cargo.toml --locked -p craft-svt-av1-sys 2>&1 | tee "$RUNNER_TEMP/$damage.log"
+            cargo build --manifest-path svt/Cargo.toml --locked -p craft-svt-av1-sys 2>&1 | tee "$RUNNER_TEMP/$damage.log"
             grep -q 'CRAFT_SVT_AV1_LIB_DIR rejected' "$RUNNER_TEMP/$damage.log" || { echo "::error::a corrupt $damage was linked"; exit 1; }
             echo "corrupt $damage: rejected and rebuilt from vendor/svt-av1" >> "$GITHUB_STEP_SUMMARY"
           done
