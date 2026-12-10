@@ -1,9 +1,10 @@
 name: contributor refresh tests
 
-# Fork only: cancel a superseded PR run; push runs on main and xc/base are kept.
+# Fork only: a new push to a PR cancels that PR's older run. Other events get a group of their own
+# (run_id), so a push run on main or xc/base is never cancelled or replaced while pending.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
 
 on:
   pull_request:
