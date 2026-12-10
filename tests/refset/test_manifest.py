@@ -29,7 +29,7 @@ class ShippedManifest(unittest.TestCase):
         self.cases = manifest.load_manifest(REFSET / 'refset.toml')
 
     def test_has_the_planned_cases_in_order_and_a_runnable_smoke(self):
-        planned = ['T0'] + [f'F{i}' for i in range(1, 6)] + [f'E{i}' for i in range(1, 6)]
+        planned = ['T0', 'T0-demo'] + [f'F{i}' for i in range(1, 6)] + [f'E{i}' for i in range(1, 6)]
         self.assertEqual([c for c in self.cases if c != 'SMOKE'], planned)
         smoke = self.cases['SMOKE']
         self.assertEqual((smoke['tier'], smoke['status'], smoke['edits'], smoke['formats']),
@@ -38,7 +38,7 @@ class ShippedManifest(unittest.TestCase):
 
     def test_only_cases_runnable_here_are_ready(self):
         ready = {c for c, e in self.cases.items() if e['status'] == 'ready'}
-        self.assertEqual(ready, {'T0', 'SMOKE'})
+        self.assertEqual(ready, {'T0', 'T0-demo', 'SMOKE'})
         for cid, entry in self.cases.items():
             if entry['status'] == 'adapter':
                 self.assertTrue(entry['adapter'], cid)

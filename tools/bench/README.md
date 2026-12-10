@@ -60,6 +60,9 @@ footage claim. The smoke adapter uses original generated media.
 - Use `cpu-gain` or `memory-gain` to verify a minimum improvement. A green
   regression-only run is a regression check. The named improvement must reach
   the requested percentage and clear baseline MAD when applied.
+- Set `gate-memory: false` for report-only memory. The summary keeps the
+  measurements and omits their status from the verdict. A memory-gain claim
+  requires memory gating.
 - Select `bytes` when every output must be identical, `vmaf` for lossy
   comparisons against one fixed source, or `metrics` for a workload with no
   output under test. VMAF checks one SDR 8-bit limited-range BT.709 video per

@@ -4,6 +4,7 @@ set -euo pipefail
 options=()
 [[ -z "${BENCH_CPU_GAIN:-}" ]] || options+=(--cpu-gain "$BENCH_CPU_GAIN")
 [[ -z "${BENCH_MEMORY_GAIN:-}" ]] || options+=(--memory-gain "$BENCH_MEMORY_GAIN")
+[[ "${BENCH_GATE_MEMORY:-true}" != false ]] || options+=(--no-gate-memory)
 [[ "${BENCH_REQUIRE_INSTRUCTIONS:-false}" != true ]] || options+=(--require-instructions)
 [[ -z "${BASE_SHA:-}" ]] || options+=(--base-sha "$BASE_SHA")
 [[ -z "${HEAD_SHA:-}" ]] || options+=(--head-sha "$HEAD_SHA")

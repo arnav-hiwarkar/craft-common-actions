@@ -293,7 +293,9 @@ def evaluate(args, rows):
             row["metrics"]["wall_s"] for row in usable if row["side"] == side
         ) for side in SIDES},
     }
-    required = ["cpu_s", memory]
+    required = ["cpu_s"]
+    if args.gate_memory:
+        required.append(memory)
     if IS_MAC:
         counter = "instructions_retired"
         metrics[counter] = compare_metric(usable, counter, args.cpu_pct, args.mad_factor, None)
@@ -301,6 +303,8 @@ def evaluate(args, rows):
             required.append(counter)
     if len({row.get("memory_scope") for row in usable}) > 1:
         metrics[memory] = {"status": "unknown", "reason": "different process scopes"}
+    if not args.gate_memory:
+        metrics[memory]["status"] = "report-only"
     quality = compare_quality(args, usable)
     statuses = {metrics[key]["status"] for key in required} | {quality["status"]}
     if "unknown" in statuses:
@@ -319,7 +323,7 @@ def finite_nonnegative(value):
     return number
 
 
-def arguments():
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("adapter", "base-dir", "head-dir", "base-build", "head-build",
                  "shared", "out", "trials"):
@@ -338,15 +342,19 @@ def arguments():
     parser.add_argument("--mad-factor", type=finite_nonnegative, default=4)
     parser.add_argument("--cpu-gain", type=finite_nonnegative)
     parser.add_argument("--memory-gain", type=finite_nonnegative)
+    parser.add_argument("--no-gate-memory", dest="gate_memory", action="store_false",
+                        help="report memory without using it in the verdict")
     parser.add_argument("--require-instructions", action="store_true")
     parser.add_argument("--load-policy", choices=("record", "flag", "refuse", "wait"), default="record")
     parser.add_argument("--max-load", type=finite_nonnegative, default=(os.cpu_count() or 2) / 2)
     parser.add_argument("--wait-seconds", type=finite_nonnegative, default=60)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.quality == "vmaf" and args.reference is None:
         parser.error("--reference is required for VMAF")
     if args.require_instructions and not IS_MAC:
         parser.error("--require-instructions needs a macOS runner")
+    if not args.gate_memory and args.memory_gain is not None:
+        parser.error("--memory-gain requires memory gating")
     return args
 
 

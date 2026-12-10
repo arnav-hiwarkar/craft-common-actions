@@ -1,4 +1,6 @@
+from contextlib import redirect_stderr
 import importlib.util
+import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,7 +33,7 @@ class BenchGateTests(unittest.TestCase):
     def setUp(self):
         self.args = SimpleNamespace(
             cpu_pct=3, mad_factor=4, cpu_gain=None, memory_gain=None,
-            require_instructions=False, quality="bytes",
+            gate_memory=True, require_instructions=False, quality="bytes",
         )
 
     def test_warmup_and_interleaving(self):
@@ -59,6 +61,29 @@ class BenchGateTests(unittest.TestCase):
         self.assertEqual(report["verdict"], "fail")
         report = ab.evaluate(self.args, observations([100] * 5, [96] * 5))
         self.assertEqual(report["verdict"], "pass")
+
+    def test_report_only_memory_preserves_measurements_without_failing(self):
+        rows = observations([100] * 5, [100] * 5)
+        memory = "peak_footprint_bytes" if ab.IS_MAC else "max_rss_bytes"
+        for row in rows:
+            if row["side"] == "head":
+                row["metrics"][memory] *= 2
+        self.assertEqual(ab.evaluate(self.args, rows)["verdict"], "fail")
+        self.args.gate_memory = False
+        report = ab.evaluate(self.args, rows)
+        self.assertEqual(report["verdict"], "pass")
+        self.assertEqual(report["metrics"][memory]["status"], "report-only")
+        self.assertGreater(report["metrics"][memory]["head_median"], report["metrics"][memory]["base_median"])
+
+    def test_memory_claim_requires_memory_gating(self):
+        paths = ["adapter", "base-dir", "head-dir", "base-build", "head-build", "shared", "out", "trials"]
+        argv = [arg for path in paths for arg in (f"--{path}", path)]
+        argv += ["--case", "T0-demo", "--edit", "e0", "--format", "gif", "--tier", "0", "--quality", "pins"]
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
+            ab.arguments(argv + ["--no-gate-memory", "--memory-gain", "1"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--memory-gain requires memory gating", stderr.getvalue())
 
     def test_loaded_pair_missing_memory_and_changed_bytes(self):
         rows = observations([100] * 5, [100] * 5)
