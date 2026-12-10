@@ -13,7 +13,7 @@ on:
       - tests/ast-grep/**
       - .github/workflows/test-ast-grep.yml
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - actions/ast-grep/**
       - tests/ast-grep/**

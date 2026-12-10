@@ -13,7 +13,7 @@ on:
       - tests/test_unreached_rs.py
       - .github/workflows/test-unreached-rs.yml
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - actions/unreached-rs/**
       - tests/test_unreached_rs.py

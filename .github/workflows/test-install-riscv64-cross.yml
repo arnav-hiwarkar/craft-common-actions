@@ -12,7 +12,7 @@ on:
       - actions/install-riscv64-cross/**
       - .github/workflows/test-install-riscv64-cross.yml
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - actions/install-riscv64-cross/**
       - .github/workflows/test-install-riscv64-cross.yml

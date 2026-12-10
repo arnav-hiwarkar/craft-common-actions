@@ -19,7 +19,7 @@ on:
       - tests/test_nightly_feed_windows.py
       - .github/workflows/test-nightly-feed-windows.yml
   push:
-    branches: [main]
+    branches: [main, xc/base]
     paths:
       - scripts/nightly_feed.py
       - tests/test_nightly_feed_windows.py
