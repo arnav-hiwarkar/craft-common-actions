@@ -8,7 +8,7 @@ schema = 1
 
 [[case]]
 id = "T0"
-title = "EffectCraft xtask bench scenarios: demo, layers, precomps, footage"
+title = "EffectCraft microbench scenarios: demo, layers, precomps, footage"
 app = "effectcraft"
 classes = ["MICRO"]
 tier = 0
@@ -244,7 +244,7 @@ app = "none"
 classes = ["QC"]
 tier = 0
 status = "ready"
-runs_on = ["ubuntu"]
+runs_on = ["ubuntu", "macos"]
 edits = ["e0"]
 formats = ["h264"]
 res = ["360"]

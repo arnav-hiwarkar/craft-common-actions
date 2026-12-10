@@ -98,3 +98,11 @@ class BenchGateTests(unittest.TestCase):
         pin_row["output_pins"] = pin_row["output_pins"][::-1]
         rows[-1]["probes"] = {"pin_rows": [pin_row]}
         self.assertEqual(ab.evaluate(self.args, rows)["quality"]["status"], "different-pins")
+
+    def test_macos_wrapper_counters_cannot_prove_a_memory_claim(self):
+        native = {"peak_footprint_bytes": 400, "max_rss_bytes": 412, "instructions_retired": 300}
+        wrapper = dict(native, peak_footprint_bytes=1, instructions_retired=2)
+        self.assertEqual(ab.macos_workload_counters(wrapper), {
+            "peak_footprint_bytes": None, "instructions_retired": None,
+        })
+        self.assertEqual(ab.macos_workload_counters(native)["peak_footprint_bytes"], 400)

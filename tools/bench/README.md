@@ -38,7 +38,8 @@ compares CPU and memory for the full sample. Use isolated product paths and
 fixed settings for each sample. Do setup, reference generation, and scoring
 outside the timed command.
 
-Each call compares one manifest case, edit and format. A caller can use a matrix
+Each call compares one manifest case, edit and format. The T0 demo adapter
+above exercises one of the microbench scenarios. A caller can use a matrix
 for several cells, with distinct artifact names. Manifest tiers describe which
 cases a job may run. App adapters supply the project build, media and edit
 scripts listed as requirements in the manifest, including real footage for a
@@ -51,7 +52,10 @@ footage claim. The smoke adapter uses original generated media.
   of all product files in `samples.json`.
 - The gate fails for CPU regression above the greater of 3% and four times
   baseline MAD. Memory fails above 10%. macOS uses peak footprint and retired
-  instructions when available. Linux records maximum RSS. Wall time is reported
+  instructions when available. A footprint far below descendant RSS is
+  treated as unknown because it can be from a wrapper. Native EffectCraft pin
+  reports use peak footprint and instructions from the measured child runs;
+  keep the same process scope on both sides. Linux records maximum RSS. Wall time is reported
   in the summary.
 - Use `cpu-gain` or `memory-gain` to verify a minimum improvement. A green
   regression-only run is a regression check. The named improvement must reach

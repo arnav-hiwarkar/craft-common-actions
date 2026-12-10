@@ -27,13 +27,17 @@ MAC_COUNTERS = {
 }
 
 
-def load_case(manifest, case_id, tier, edit, fmt):
+def load_case(manifest, case_id, tier, edit, fmt, quality):
     spec = importlib.util.spec_from_file_location("refset_manifest", ROOT / "refset/manifest.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     case = module.load_manifest(manifest)[case_id]
     if case["tier"] > tier or edit not in case["edits"] or (fmt != "none" and fmt not in case["formats"]):
         raise ValueError(f"{case_id}/{edit}/{fmt} is unavailable at tier {tier}")
+    if quality == "vmaf" and not case["vmaf"]:
+        raise ValueError(f"{case_id} has no VMAF reference profile")
+    if fmt == "none" and quality in ("bytes", "vmaf"):
+        raise ValueError(f"{quality} requires an export format")
     return case
 
 
@@ -83,7 +87,21 @@ def timed(argv, *, cwd, env, stdout, stderr):
     }
     if IS_MAC:
         metrics.update(mac_counters(stderr.read_text(errors="replace")))
+        metrics.update(macos_workload_counters(metrics))
     return proc.returncode, metrics
+
+
+def macos_workload_counters(metrics):
+    footprint = metrics.get("peak_footprint_bytes")
+    rss = metrics.get("max_rss_bytes")
+    # BSD time gives the direct child's footprint; wait4 includes descendants.
+    # A large mismatch can be a wrapper, so this reading cannot prove app memory.
+    if not footprint or (rss and footprint * 2 < rss):
+        return {"peak_footprint_bytes": None, "instructions_retired": None}
+    return {
+        "peak_footprint_bytes": footprint,
+        "instructions_retired": metrics.get("instructions_retired"),
+    }
 
 
 def digest(path):
@@ -145,7 +163,15 @@ def sample(args, case, side, rep, warmup):
     if probe_path.is_file():
         if case["app"] != "effectcraft":
             raise ValueError("native probe reports currently require an EffectCraft case")
-        record["probes"] = read_probes(probe_path)
+        probes = read_probes(probe_path)
+        record["probes"] = {key: probes[key] for key in ("pin_rows", "ui_perf")}
+        if IS_MAC and probes["workload_counters"]:
+            counters = probes["workload_counters"]
+            peaks = [row["peak_footprint_bytes"] for row in counters]
+            instructions = [row["instructions_retired"] for row in counters]
+            metrics["peak_footprint_bytes"] = max(peaks) if all(peaks) else None
+            metrics["instructions_retired"] = sum(instructions) if all(instructions) else None
+            record["memory_scope"] = "effectcraft-probe-processes"
     return record
 
 
@@ -153,7 +179,7 @@ def read_probes(path):
     payload = json.loads(path.read_text())
     if not isinstance(payload, dict) or payload.keys() - {"pin_rows", "ui_perf"}:
         raise ValueError("probe report expects pin_rows and/or ui_perf")
-    pins = []
+    pins, counters = [], []
     for row in payload.get("pin_rows", []):
         if row.get("ok") is not True:
             raise ValueError("EffectCraft pin probe failed")
@@ -168,12 +194,21 @@ def read_probes(path):
             "scenario": row["scenario"], "run": row["run"],
             "settings": row["settings"], "output_pins": hashes,
         })
+        metrics = row.get("metrics", {})
+        measured = {
+            "peak_footprint_bytes": metrics.get("peak_footprint_bytes"),
+            "max_rss_bytes": metrics.get("max_rss_bytes"),
+            "instructions_retired": metrics.get("instructions"),
+        }
+        if any(value is not None and (type(value) is not int or value < 0) for value in measured.values()):
+            raise ValueError("EffectCraft probe counters must be non-negative integers or null")
+        counters.append(macos_workload_counters(measured))
     ui = payload.get("ui_perf")
     if ui is not None:
         for name in ("uiPasses", "viewerFrames"):
             if type(ui.get(name)) is not int or ui[name] < 0:
                 raise ValueError(f"invalid EffectCraft UI count: {name}")
-    result = {"pin_rows": pins, "ui_perf": ui}
+    result = {"pin_rows": pins, "ui_perf": ui, "workload_counters": counters}
     json.dumps(result, allow_nan=False)
     return result
 
@@ -264,6 +299,8 @@ def evaluate(args, rows):
         metrics[counter] = compare_metric(usable, counter, args.cpu_pct, args.mad_factor, None)
         if args.require_instructions or metrics[counter]["status"] != "unknown":
             required.append(counter)
+    if len({row.get("memory_scope") for row in usable}) > 1:
+        metrics[memory] = {"status": "unknown", "reason": "different process scopes"}
     quality = compare_quality(args, usable)
     statuses = {metrics[key]["status"] for key in required} | {quality["status"]}
     if "unknown" in statuses:
@@ -320,7 +357,7 @@ def main():
     result = {"verdict": "error"}
     try:
         args.trials.mkdir(parents=True)
-        case = load_case(args.manifest, args.case, args.tier, args.edit, args.format)
+        case = load_case(args.manifest, args.case, args.tier, args.edit, args.format, args.quality)
         for side, rep, warmup in plan():
             row = sample(args, case, side, rep, warmup)
             rows.append(row)

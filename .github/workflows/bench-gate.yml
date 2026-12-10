@@ -66,7 +66,7 @@ on:
     outputs:
       verdict:
         description: pass, fail, inconclusive, or error
-        value: ${{ jobs.compare.outputs.verdict }}
+        value: ${{ jobs.compare.outputs.verdict || 'error' }}
 
 permissions:
   contents: read
@@ -178,37 +178,7 @@ jobs:
         id: benchmark
         shell: bash
         run: |
-          options=()
-          [[ -z "$BENCH_CPU_GAIN" ]] || options+=(--cpu-gain "$BENCH_CPU_GAIN")
-          [[ -z "$BENCH_MEMORY_GAIN" ]] || options+=(--memory-gain "$BENCH_MEMORY_GAIN")
-          [[ "$BENCH_REQUIRE_INSTRUCTIONS" != true ]] || options+=(--require-instructions)
-          status=0
-          python3 "$BENCH_TOOLS/tools/bench/export_ab.py" \
-            --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA" \
-            --base-dir "$BASE_DIR" --head-dir "$HEAD_DIR" \
-            --base-build "$RUNNER_TEMP/base-build" --head-build "$RUNNER_TEMP/head-build" \
-            --shared "$BENCH_SHARED" --adapter "$BENCH_ADAPTER" \
-            --out "$RUNNER_TEMP/bench-evidence" --trials "$RUNNER_TEMP/bench-trials" \
-            --case "$BENCH_CASE" --edit "$BENCH_EDIT" --format "$BENCH_FORMAT" --tier "$BENCH_TIER" \
-            --quality "$BENCH_QUALITY" --video-file "$BENCH_VIDEO_FILE" \
-            --reference "$BENCH_SHARED/reference" --max-vmaf-drop "$BENCH_MAX_VMAF_DROP" \
-            "${options[@]}" || status=$?
-          python3 - "$RUNNER_TEMP/bench-evidence/summary.json" <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import sys
-
-          report = Path(sys.argv[1])
-          verdict = json.loads(report.read_text())["verdict"] if report.exists() else "error"
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              print(f"verdict={verdict}", file=output)
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              print(f"## Export A/B verdict: {verdict}", file=summary)
-              if report.exists():
-                  print("\n```json", report.read_text(), "```", sep="\n", file=summary)
-          PY
-          exit "$status"
+          bash "$BENCH_TOOLS/tools/bench/run-gate.sh"
       - name: Upload observations and verdict
         if: always() && steps.benchmark.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
