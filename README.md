@@ -1427,6 +1427,25 @@ owner's permissions. Tags default to the branch name, the semver tag and `latest
 branch, and the `tags` input replaces those metadata-action rules. `timeout-minutes` (default 60)
 bounds each platform build; the manifest merge has its own 15-minute limit.
 
+### 12. `svt-av1.yml`
+
+Builds craft-libs' vendored SVT-AV1 encoder (`vendor/svt-av1`) as a static library per target,
+caches it, and runs clippy and the `svt/` workspace tests against it. Inputs: `craft-libs-repository` and
+`craft-libs-ref` (default: the caller's repository and commit), `targets` (JSON list, default
+`["x86_64-unknown-linux-gnu"]`; Linux only for now), `toolchain` (default `1.95`) and
+`bindings-artifact` (an artifact with a freshly generated `bindings.rs` to test instead of the
+committed one). The cache key is the vendored tree hash, the target, the build recipe and the C
+toolchain digest from `setup-native-c`. A miss runs `scripts/build-svt-av1.sh` from the vendored
+source; `craft-svt-av1-sys` links the cached library only when its stamp matches, and a cold run
+proves a corrupt stamp or archive is rebuilt instead of linked. The job summary records the time
+from cache restore to a usable library, for hits and misses alike.
+
+```yaml
+jobs:
+  svt:
+    uses: storytold/craft-common-actions/.github/workflows/svt-av1.yml@main
+```
+
 ## Composite Actions
 
 Individual actions are also available for composing custom pipelines:
@@ -1435,6 +1454,7 @@ Individual actions are also available for composing custom pipelines:
 - `actions/checkout-craft-i18n`: Checks out `storytold/craft-i18n` at the caller's `craft-i18n.rev`, if any, and sets `CRAFT_I18N_DIR` and `CRAFT_I18N_REQUIRED=1`.
 - `actions/resolve-version`: Slices version from `packaging/env.sh` and validates format.
 - `actions/freebsd-package`: Builds a `pkg(8)` package beside each FreeBSD 15.1 release tarball inside the FreeBSD guest (see `freebsd.yml`). Inputs: `arch` (`x86_64` or `aarch64`, required); `package-check` (default `false`; `true` lets a CI check accept a validated tarball whose name has no version, without building a package); `nightly-app`, `nightly-version` and `nightly-date` (empty by default; with `nightly-app` set it first builds the isolated nightly command and profile, and the package and tarball are copied to `.craft-nightly/output/`).
+- `actions/setup-native-c`: Makes cmake (>= 3.16) and, for x86_64 targets, nasm (>= 2.14) available and outputs `toolchain-digest`, a hash of the cc, cmake and nasm versions for cache keys. Input: `target` (Rust triple).
 - `actions/install-wix`: Installs WiX toolset and UI/Util extensions.
 - `actions/install-nfpm`: Installs `nfpm` with strict SHA256 checksum verification.
 - `actions/install-linux-deps`: Installs Linux system build libraries and nfpm.

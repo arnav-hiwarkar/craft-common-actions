@@ -1,0 +1,55 @@
+name: "Set up a native C build"
+description: "Makes cmake (>= 3.16) and, for x86_64 targets, nasm (>= 2.14) available, and prints a digest of the C toolchain for cache keys"
+
+inputs:
+  target:
+    description: "Rust target triple the native code is built for; nasm is installed only for x86_64 targets"
+    required: true
+
+outputs:
+  toolchain-digest:
+    description: "sha256 of the cc, cmake and nasm version lines; changes when any of them changes"
+    value: ${{ steps.digest.outputs.digest }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install cmake and nasm
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        need=()
+        command -v cmake >/dev/null || need+=(cmake)
+        if [[ $TARGET == x86_64* ]] && ! command -v nasm >/dev/null; then need+=(nasm); fi
+        if (( ${#need[@]} )); then
+          case "$RUNNER_OS" in
+            Linux)
+              sudo rm -f /var/lib/man-db/auto-update
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq --no-install-recommends "${need[@]}"
+              ;;
+            macOS) brew install "${need[@]}" ;;
+            *) echo "::error::setup-native-c: install ${need[*]} on $RUNNER_OS first"; exit 1 ;;
+          esac
+        fi
+
+    - name: Check versions
+      id: digest
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        at_least() { [[ $(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1) == "$2" ]]; }
+        cmake_v=$(cmake --version | sed -n 's/^cmake version \([0-9.]*\).*/\1/p')
+        at_least "$cmake_v" 3.16 || { echo "::error::setup-native-c: cmake $cmake_v < 3.16"; exit 1; }
+        lines=$(cc --version | head -n1; cmake --version | head -n1)
+        if [[ $TARGET == x86_64* ]]; then
+          nasm_v=$(nasm -v | sed -n 's/^NASM version \([0-9.]*\).*/\1/p')
+          at_least "$nasm_v" 2.14 || { echo "::error::setup-native-c: nasm $nasm_v < 2.14"; exit 1; }
+          lines+=$'\n'$(nasm -v)
+        fi
+        echo "$lines"
+        echo "digest=$(printf '%s' "$lines" | sha256sum | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
